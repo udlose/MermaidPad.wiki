@@ -1,4 +1,16 @@
+## Lifecycle Event Order
+1. Constructor
+2. `OnAttachedToLogicalTree`
+3. `OnInitialized`
+4. `OnDataContextBeginUpdate`
+5. `OnDataContextChanged`
+6. `OnDataContextEndUpdate`
+7. `OnAttachedToVisualTree`
+8. `OnApplyTemplate`
+9. `OnLoaded`
 
+## Lifecycle Diagram
+```mermaid
 flowchart TD
     Start([Application Start]) --> Main["Program.Main<br/>━━━━━━━━━━━━━━<br/>✅ Platform compatibility<br/>checks<br/>✅ Early logging setup<br/>⚠️ NO Avalonia API calls yet<br/>⚠️ NO UI initialization"]
     

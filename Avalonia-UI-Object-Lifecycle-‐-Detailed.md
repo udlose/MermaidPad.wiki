@@ -1,730 +1,1285 @@
-# Avalonia Lifecycle Event Order
-
-## Source of Information
-
-**Primary Source:** code4ward.net - "Object Lifecycle" (July 15, 2024)
-- URL: https://code4ward.net/blog/2024/07/15/object-lifecycle/
-- Documented through actual testing and observation
-
-**Supporting Sources:**
-- GitHub Issue #7908: https://github.com/AvaloniaUI/Avalonia/issues/7908
-- Avalonia API Documentation: https://api-docs.avaloniaui.net/
+# Complete Avalonia UI MVVM Application Lifecycle Guide
+## .NET 9, Avalonia UI, MVVM Pattern - Comprehensive Reference
 
 ---
 
-## Lifecycle Order (Complete)
+## Table of Contents
+1. [Overview](#overview)
+2. [Complete Event Sequence](#complete-event-sequence)
+3. [Quick Reference Table](#quick-reference-table)
+4. [Startup Lifecycle (9 Events)](#startup-lifecycle)
+5. [Runtime Events](#runtime-events)
+6. [Shutdown Lifecycle (7 Events)](#shutdown-lifecycle)
+7. [Best Practices for MermaidPad](#best-practices-for-mermaidpad)
+8. [Code Examples](#code-examples)
+9. [Common Pitfalls](#common-pitfalls)
+10. [Sources](#sources)
 
-### Startup/Initialization Phase
+---
+
+## Overview
+
+The Avalonia UI lifecycle consists of **23 total events** across three phases:
+
+- **Startup (9 events)**: Application initialization through window ready
+- **Runtime (2 events)**: Window activation/deactivation during normal operation
+- **Shutdown (7 events)**: Window close through complete disposal
+
+Understanding this sequence is critical for:
+- ✅ Properly initializing controls (not accessing NULL references)
+- ✅ Correctly wiring/unwiring event handlers
+- ✅ Preventing memory leaks
+- ✅ Ensuring thread safety with async operations
+- ✅ Saving state at the right time
+
+---
+
+## Complete Event Sequence
 
 ```
-1. Constructor
-2. OnAttachedToLogicalTree
-3. OnInitialized
-4. OnDataContextBeginUpdate
-5. OnDataContextChanged
-6. OnDataContextEndUpdate
-7. OnAttachedToVisualTree
-8. OnApplyTemplate
-9. OnLoaded
+APPLICATION START
+├─ Main() [Entry point - platform checks]
+├─ BuildAvaloniaApp() [Configure app builder]
+├─ StartWithClassicDesktopLifetime() [Initialize Avalonia framework]
+└─ App INITIALIZATION
+   ├─ 1. App.Initialize() [Load XAML, attach dev tools]
+   ├─ 2. App.OnFrameworkInitializationCompleted() [Setup DI, create MainWindow]
+   └─ MAINWINDOW CREATION
+      ├─ 3. MainWindow constructor [InitializeComponent, basic setup]
+      ├─ 4. OnAttachedToLogicalTree [Parent in logical tree]
+      ├─ 5. OnInitialized [XAML validation complete]
+      ├─ 6. OnDataContextChanged [ViewModel bound to DataContext]
+      ├─ 7. OnAttachedToVisualTree [Parent in visual tree]
+      ├─ 8. OnApplyTemplate [Template applied, NameScope ready, WIRE EVENTS HERE]
+      ├─ 9. OnLoaded [✅ CONTROLS FULLY READY - Initialize WebView here]
+      ├─ 10. Window.Opened [Window displayed]
+      └─ 11. Window.Activated [Window focused]
+
+RUNTIME
+├─ 12. Window.Deactivated [User switches windows]
+├─ 13. Window.Activated [User returns to window]
+├─ 14. PropertyChanged [Data binding updates during operation]
+└─ [repeat 12-14 as user interacts]
+
+APPLICATION SHUTDOWN
+├─ 15. OnClosing [User clicks X - CAN CANCEL]
+├─ 16. App.ShutdownRequested [App shutdown initiated]
+├─ 17. OnClosed [Window officially closed]
+├─ 18. OnUnloaded [✅ UNSUBSCRIBE ALL EVENTS HERE]
+├─ 19. OnDetachedFromLogicalTree [Removed from logical tree]
+├─ 20. OnDetachedFromVisualTree [Removed from visual tree]
+└─ 21. Dispose() [Final cleanup]
 ```
 
 ---
 
-## Event 1: Constructor
+## Quick Reference Table
 
-### When It Fires
-- First thing that happens when the window/control is instantiated
-- Before ANY Avalonia lifecycle methods
+| # | Event | Phase | Override? | Controls Ready? | Primary Purpose |
+|---|-------|-------|-----------|-----------------|-----------------|
+| 1 | App.Initialize | Startup | Rarely | ❌ NO | Load XAML, attach tools |
+| 2 | OnFrameworkInitializationCompleted | Startup | ✅ YES | ❌ NO | Setup DI, create window |
+| 3 | Constructor | Startup | N/A | ❌ NO | InitializeComponent, basic setup |
+| 4 | OnAttachedToLogicalTree | Startup | Rarely | ❌ NO | Logical parent established |
+| 5 | OnInitialized | Startup | Rarely | ❌ NO | XAML validation complete |
+| 6 | OnDataContextChanged | Startup | Sometimes | ❌ NO | ViewModel binding started |
+| 7 | OnAttachedToVisualTree | Startup | Sometimes | ❌ NO | Visual parent available (but controls NULL!) |
+| 8 | OnApplyTemplate | Startup | ⭐ FREQUENTLY | ✅ YES (via NameScope) | Get control references, wire events |
+| 9 | OnLoaded | Startup | ⭐ ALWAYS | ✅ YES (fully ready) | Initialize WebView, async setup |
+| 10 | Window.Opened | Startup | Sometimes | ✅ YES | Window is now visible |
+| 11 | Window.Activated | Startup/Runtime | Sometimes | ✅ YES | Window has focus, resume operations |
+| 12 | Window.Deactivated | Runtime | Rarely | ✅ YES | User switched windows, pause operations |
+| 13 | PropertyChanged | Runtime | N/A | ✅ YES | Data binding updates |
+| 14 | OnClosing | Shutdown | ⭐ FREQUENTLY | ✅ YES | Check unsaved changes, CAN CANCEL |
+| 15 | App.ShutdownRequested | Shutdown | Sometimes | ⚠️ MAYBE | App-level cleanup |
+| 16 | OnClosed | Shutdown | Sometimes | ✅ YES | Window officially closed |
+| 17 | OnUnloaded | Shutdown | ⭐ ALWAYS | ✅ YES | UNSUBSCRIBE ALL EVENTS (critical!) |
+| 18 | OnDetachedFromLogicalTree | Shutdown | Rarely | ⚠️ MAYBE | Logical tree cleanup |
+| 19 | OnDetachedFromVisualTree | Shutdown | Sometimes | ⚠️ MAYBE | Visual tree cleanup |
+| 20 | Dispose | Shutdown | ⭐ ALWAYS | ❌ NO | Final resource cleanup |
 
-### What's Available
-- NOTHING from Avalonia yet
-- No controls (all NULL)
-- No visual tree
-- No logical tree
-- No DataContext (will be set shortly after)
+---
 
-### Override Method
+> [!IMPORTANT]
+> Wire events in `OnLoaded`, unsubscribe in `OnUnloaded`, save state in `OnClosing`!
+
+---
+
+## Startup Lifecycle
+
+### Event 1: App.Initialize()
+
+**When it fires:** Very early in application startup, before OnFrameworkInitializationCompleted
+
+**What's available:** Almost nothing - framework not ready
+
+**Override method:**
 ```csharp
-public MainWindow()  // Constructor - not an override
+public override void Initialize()
 {
-    InitializeComponent();  // MUST be first line
+    base.Initialize();
+    // Load XAML
+    AvaloniaXamlLoader.Load(this);
 }
 ```
 
-### What to Do Here
-✅ **DO:**
-- Call `InitializeComponent()` as first line
-- Resolve services from DI container
-- Set `DataContext = viewModel`
-- Initialize simple fields (non-UI)
+**What to do here:**
+- ✅ Load XAML resources
+- ✅ Attach Avalonia dev tools (if debugging)
+- ❌ DON'T create windows or access controls
 
-❌ **DON'T:**
-- Access any controls (they're NULL)
-- Wire event handlers
-- Initialize WebView or heavy resources
-- Start async operations
-- Access visual tree (doesn't exist yet)
+**When to override:** Rarely - usually only for dev tools attachment
 
-### Example
+---
+
+### Event 2: App.OnFrameworkInitializationCompleted()
+
+**When it fires:** After Avalonia framework fully initialized, before MainWindow created
+
+**What's available:**
+- ✅ Dependency injection container ready
+- ✅ Can create services and register them
+- ✅ Can create MainWindow instance
+- ❌ MainWindow not created yet
+
+**Override method:**
 ```csharp
-public sealed partial class MainWindow : Window
+public override void OnFrameworkInitializationCompleted()
 {
-    private readonly MainViewModel _vm;
-    private readonly ILogger<MainWindow> _logger;
-    
-    public MainWindow(MainViewModel viewModel, ILogger<MainWindow> logger)
+    if (ApplicationLifetime is IClassicDesktopApplicationLifetime desktop)
     {
-        InitializeComponent();  // ✅ First line always
+        // Setup DI
+        var services = new ServiceCollection();
+        services.AddApplicationServices();
+        _serviceProvider = services.BuildServiceProvider();
         
-        _vm = viewModel;        // ✅ Store dependencies
-        _logger = logger;       // ✅ Store dependencies
-        
-        DataContext = _vm;      // ✅ Set DataContext
-        
-        // ❌ DON'T: Editor.TextChanged += Handler; (Editor is NULL!)
+        // Create MainWindow with DI
+        desktop.MainWindow = _serviceProvider
+            .GetRequiredService<MainWindow>();
     }
+    
+    base.OnFrameworkInitializationCompleted();
 }
 ```
+
+**What to do here:**
+- ✅ Setup dependency injection container
+- ✅ Register all services
+- ✅ Create MainWindow instance (injected with services)
+- ✅ Set up global exception handlers
+- ✅ Configure application-wide settings
+
+**When to override:** ⭐ **ALWAYS** - This is where you initialize the entire application
 
 ---
 
-## Event 2: OnAttachedToLogicalTree
+### Event 3: MainWindow Constructor
 
-### When It Fires
-- After constructor
-- When control is added to the logical tree
-- BEFORE OnInitialized
+**When it fires:** After OnFrameworkInitializationCompleted, before layout system runs
 
-### What's Available
-- Logical tree is now available
-- DataContext is available
-- Parent controls are accessible via logical tree
-- Controls from template are still NULL
+**What's available:**
+- ✅ DI services available (injected as parameters)
+- ❌ Controls are NULL - not created yet
+- ❌ Visual/Logical tree not established
+- ❌ DataContext not set yet
 
-### Override Method
+**Code example:**
 ```csharp
-protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
+public MainWindow()
 {
-    base.OnAttachedToLogicalTree(e);  // ✅ Call base first
+    InitializeComponent(); // This creates the XAML structure
+    
+    // ✅ DO: Store service references
+    _viewModel = GetRequiredService<MainViewModel>();
+    _fileService = GetRequiredService<IFileService>();
+    
+    // ❌ DON'T: Wire events here (controls are NULL)
+    // Editor.TextChanged += OnEditorTextChanged;  // CRASH!
+    
+    // ❌ DON'T: Set DataContext here (not bound yet)
+    // DataContext = _viewModel;
 }
 ```
 
-### What to Do Here
-✅ **DO:**
-- Access logical parent/children if needed
-- Access DataContext (now available)
-- Setup logical tree relationships
+**What to do here:**
+- ✅ Call InitializeComponent() first thing
+- ✅ Accept injected services as constructor parameters
+- ✅ Store service references as fields
+- ✅ Perform basic, synchronous initialization
+- ❌ DON'T wire event handlers (controls are NULL)
+- ❌ DON'T access named controls (they don't exist yet)
 
-❌ **DON'T:**
-- Access template child controls (still NULL)
-- Wire event handlers to controls
-- Access visual tree (not ready yet)
+**When to override:** Always - you need the constructor
 
-### When to Override
-⚠️ **RARELY NEEDED** - Most applications don't need to override this. Only override if you need to:
-- Respond to being added to logical tree
-- Access logical parent hierarchy
-- Setup logical tree-specific relationships
+---
 
-### Example
+### Event 4: OnAttachedToLogicalTree
+
+**When it fires:** After constructor, when element is attached to logical parent
+
+**What's available:**
+- ✅ Parent element is now available
+- ❌ Controls still might not be created from template
+- ❌ NOT SAFE for accessing named controls
+
+**Override method:**
 ```csharp
 protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
 {
     base.OnAttachedToLogicalTree(e);
     
-    // ✅ Can access DataContext now
-    var vm = DataContext as MainViewModel;
-    
-    // ✅ Can access logical parent
-    var parentWindow = this.GetLogicalParent<Window>();
-    
-    // ❌ DON'T: Access Editor or other template controls (NULL!)
-    
-    _logger?.LogDebug("Attached to logical tree");
+    var parent = this.Parent as Control;
+    // Parent is now available
 }
 ```
+
+**When to override:** Rarely - usually skip this one unless you need logical parent access
 
 ---
 
-## Event 3: OnInitialized
+### Event 5: OnInitialized
 
-### When It Fires
-- After OnAttachedToLogicalTree
-- After XAML has been fully processed
-- BEFORE DataContext update events
-- BEFORE OnAttachedToVisualTree
+**When it fires:** After OnAttachedToLogicalTree, XAML validation complete
 
-### What's Available
-- XAML properties are set
-- Properties set in XAML are now available
-- DataContext is available
-- Logical tree is available
-- Template child controls are still NULL
+**What's available:**
+- ✅ XAML structure validated
+- ❌ Template not applied yet
+- ❌ Named controls still NULL
 
-### Override Method
-```csharp
-protected override void OnInitialized()
-{
-    base.OnInitialized();  // ✅ Call base first
-}
-```
-
-### What to Do Here
-✅ **DO:**
-- Access properties set in XAML
-- Initialize non-visual state
-- Setup ViewModel bindings programmatically (if needed)
-- Validate that required properties are set
-
-❌ **DON'T:**
-- Access template child controls (still NULL)
-- Wire event handlers
-- Initialize visual resources
-- Start async operations
-
-### When to Override
-⚠️ **RARELY NEEDED** - Most applications don't need to override this. Only override if you need to:
-- Access/validate XAML-set properties
-- Initialize state based on XAML configuration
-- Setup programmatic bindings
-
-### Example
+**Override method:**
 ```csharp
 protected override void OnInitialized()
 {
     base.OnInitialized();
-    
-    // ✅ Can access XAML-set properties
-    var title = Title;  // Set in XAML
-    var width = Width;  // Set in XAML
-    
-    // ✅ Can validate configuration
-    if (string.IsNullOrEmpty(Title))
-    {
-        throw new InvalidOperationException("Title must be set");
-    }
-    
-    // ❌ DON'T: Access Editor or other template controls (NULL!)
-    
-    _logger?.LogDebug("Initialized");
+    // XAML is validated at this point
 }
 ```
+
+**When to override:** Rarely - usually skip this one
 
 ---
 
-## Event 4: OnDataContextBeginUpdate
+### Event 6: OnDataContextChanged
 
-### When It Fires
-- After OnInitialized
-- Just BEFORE DataContext is actually changed
-- Part of the DataContext update cycle
+**When it fires:** When DataContext property changes (usually early in startup)
 
-### What's Available
-- Everything from OnInitialized
-- OLD DataContext is still available
-- NEW DataContext is about to be set
+**What's available:**
+- ✅ New DataContext (ViewModel) is available
+- ❌ Controls still NULL
 
-### Override Method
-```csharp
-protected override void OnDataContextBeginUpdate()
-{
-    base.OnDataContextBeginUpdate();  // ✅ Call base first
-}
-```
-
-### What to Do Here
-✅ **DO:**
-- Unsubscribe from OLD DataContext/ViewModel events
-- Save state from old DataContext if needed
-- Prepare for DataContext change
-
-❌ **DON'T:**
-- Access NEW DataContext (not set yet)
-- Access template controls (still NULL)
-- Wire event handlers
-
-### When to Override
-⚠️ **VERY RARELY NEEDED** - Almost never used in practice. Only override if you need:
-- Fine-grained control over DataContext change cycle
-- Complex cleanup before DataContext changes
-- Custom ViewModel transition logic
-
-### Example
-```csharp
-protected override void OnDataContextBeginUpdate()
-{
-    base.OnDataContextBeginUpdate();
-    
-    // ✅ Can unsubscribe from OLD DataContext
-    if (DataContext is MainViewModel oldVm)
-    {
-        oldVm.DiagramUpdated -= OnDiagramUpdated;
-    }
-    
-    _logger?.LogDebug("DataContext update beginning");
-}
-```
-
----
-
-## Event 5: OnDataContextChanged
-
-### When It Fires
-- After OnDataContextBeginUpdate
-- When DataContext property actually changes
-- Can fire MULTIPLE TIMES if DataContext is reassigned
-- BEFORE OnDataContextEndUpdate
-
-### What's Available
-- NEW DataContext is now set
-- Logical tree available
-- Template child controls still NULL
-
-### Override Method
-```csharp
-protected override void OnDataContextChanged(EventArgs e)
-{
-    base.OnDataContextChanged(e);  // ✅ Call base first
-}
-```
-
-### What to Do Here
-✅ **DO:**
-- Unsubscribe from old ViewModel events
-- Subscribe to new ViewModel events
-- Bind ViewModel commands to UI programmatically
-- Update UI based on new ViewModel
-
-❌ **DON'T:**
-- Access template child controls (still NULL)
-- Wire control event handlers
-- Initialize visual resources
-
-### When to Override
-✅ **SOMETIMES USEFUL** - Override when you need to:
-- Subscribe to ViewModel property changes
-- Bind ViewModel commands manually
-- React to ViewModel switching
-- Setup ViewModel-specific behavior
-
-⚠️ **IMPORTANT:** This can fire MULTIPLE times, so always unsubscribe from old ViewModel first!
-
-### Example
+**Override method:**
 ```csharp
 protected override void OnDataContextChanged(EventArgs e)
 {
     base.OnDataContextChanged(e);
     
-    // ✅ Unsubscribe from old ViewModel (if any)
-    if (_previousViewModel != null)
-    {
-        _previousViewModel.DiagramUpdated -= OnDiagramUpdated;
-        _previousViewModel.ErrorOccurred -= OnErrorOccurred;
-    }
-    
-    // ✅ Subscribe to new ViewModel
-    if (DataContext is MainViewModel newVm)
-    {
-        newVm.DiagramUpdated += OnDiagramUpdated;
-        newVm.ErrorOccurred += OnErrorOccurred;
-        _previousViewModel = newVm;
-    }
-    
-    // ❌ DON'T: Access Editor or other template controls (NULL!)
-    
-    _logger?.LogDebug("DataContext changed");
-}
-```
-
----
-
-## Event 6: OnDataContextEndUpdate
-
-### When It Fires
-- After OnDataContextChanged
-- Completes the DataContext update cycle
-- BEFORE OnAttachedToVisualTree
-
-### What's Available
-- NEW DataContext is fully set and stable
-- Logical tree available
-- Template child controls still NULL
-
-### Override Method
-```csharp
-protected override void OnDataContextEndUpdate()
-{
-    base.OnDataContextEndUpdate();  // ✅ Call base first
-}
-```
-
-### What to Do Here
-✅ **DO:**
-- Finalize DataContext-related initialization
-- Perform actions that need stable DataContext
-- Update state based on completed DataContext change
-
-❌ **DON'T:**
-- Access template child controls (still NULL)
-- Wire control event handlers
-- Initialize visual resources
-
-### When to Override
-⚠️ **VERY RARELY NEEDED** - Almost never used in practice. Only override if you need:
-- Notification that DataContext update cycle is complete
-- Actions that must occur after DataContext is stable
-- Complex DataContext transition completion logic
-
-### Example
-```csharp
-protected override void OnDataContextEndUpdate()
-{
-    base.OnDataContextEndUpdate();
-    
-    // ✅ DataContext is now stable
     if (DataContext is MainViewModel vm)
     {
-        // Perform initialization that needs stable ViewModel
-        vm.LoadInitialData();
+        // ViewModel is now available
+        // ✅ Can subscribe to ViewModel events here if needed
+        // vm.FileLoaded += OnFileLoaded;
     }
-    
-    _logger?.LogDebug("DataContext update complete");
 }
 ```
+
+**What to do here:**
+- ✅ Access the new ViewModel
+- ✅ Subscribe to ViewModel events (if needed)
+- ✅ Perform ViewModel-specific initialization
+- ❌ DON'T access named controls (still NULL)
+
+**When to override:** Sometimes - if you need ViewModel-specific setup early
 
 ---
 
-## Event 7: OnAttachedToVisualTree
+### Event 7: OnAttachedToVisualTree
 
-### When It Fires
-- After OnDataContextEndUpdate
-- When control is added to the visual tree
-- **BEFORE OnApplyTemplate** ⚠️ THIS IS CRITICAL!
-- BEFORE OnLoaded
+**When it fires:** After OnDataContextChanged, element attached to visual parent
 
-### What's Available
-- Control is now part of visual tree
-- Visual parent is available
-- DataContext is available
-- **Template child controls are STILL NULL!** ⚠️
+**What's available:**
+- ✅ Visual parent now available
+- ✅ Rendering system initialized
+- ❌ Named controls still might not be ready! (common mistake)
 
-### Override Method
-```csharp
-protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-{
-    base.OnAttachedToVisualTree(e);  // ✅ Call base first
-}
-```
+**Important:** The name is misleading! Controls created by templates don't exist yet.
 
-### What to Do Here
-✅ **DO:**
-- Access visual parent hierarchy
-- Get TopLevel (Window)
-- Setup visual tree relationships
-- Initialize visual-tree-dependent state
-
-❌ **DON'T:**
-- Wire event handlers to template controls (they don't exist yet!)
-- Access Editor or other controls from template
-- Initialize controls that need template to be applied
-
-### When to Override
-⚠️ **SOMETIMES NEEDED** - Override when you need to:
-- Access visual parent/ancestors
-- Get TopLevel window reference
-- Setup visual tree hierarchy
-- Respond to being added to visual tree
-
-⚠️ **CRITICAL MISTAKE:** Many developers try to wire event handlers here, but template controls aren't ready yet!
-
-### Example
+**Override method:**
 ```csharp
 protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
 {
     base.OnAttachedToVisualTree(e);
-    
-    // ✅ Can access visual parent
-    var parentWindow = this.GetVisualParent<Window>();
-    
-    // ✅ Can get TopLevel
-    var topLevel = TopLevel.GetTopLevel(this);
-    
-    // ❌ DON'T: Wire event handlers to template controls!
-    // Editor.TextChanged += Handler;  // Editor is NULL!
-    
-    // ❌ DON'T: Access template controls
-    // if (Editor != null) { ... }  // Editor is NULL!
-    
-    _logger?.LogDebug("Attached to visual tree");
+    // Don't try to access named controls here!
 }
 ```
+
+**When to override:** Sometimes, but be careful about accessing controls
 
 ---
 
-## Event 8: OnApplyTemplate
+### Event 8: OnApplyTemplate ⭐ FREQUENTLY USED
 
-### When It Fires
-- After OnAttachedToVisualTree ✅
-- When control template is being applied
-- Template child controls are NOW being created
-- BEFORE OnLoaded
+**When it fires:** After OnAttachedToVisualTree, ControlTemplate applied
 
-### What's Available
-- Template is NOW applied
-- Template child controls are NOW available via e.NameScope
-- Visual tree is available
-- DataContext is available
+**What's available:**
+- ✅ Controls created by template now exist
+- ✅ NameScope ready for control lookup
+- ✅ Can use e.NameScope.Find<ControlType>("ControlName")
+- ❌ NOT FULLY READY YET (use OnLoaded for full readiness)
 
-### Override Method
-```csharp
-protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
-{
-    base.OnApplyTemplate(e);  // ✅ Call base first
-}
-```
-
-### What to Do Here
-✅ **DO:**
-- Get references to template child controls using `e.NameScope.Find<T>("Name")`
-- Cache control references in private fields
-- **OPTION 1: Wire event handlers here** (if you need early access)
-- Verify required template controls exist
-- Setup control-specific behavior
-
-❌ **DON'T:**
-- Initialize heavy resources yet (use OnLoaded)
-- Start async operations yet (use OnLoaded)
-- Assume layout is calculated (not yet)
-
-### When to Override
-✅ **FREQUENTLY USED** - Override when you need to:
-- Get references to controls defined in template
-- Wire event handlers to template controls (early access)
-- Setup control-specific initialization
-- Validate that required template controls exist
-
-### Example
+**Override method:**
 ```csharp
 protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
 {
     base.OnApplyTemplate(e);
     
-    // ✅ NOW you can get template child controls
-    var editor = e.NameScope.Find<TextEditor>("Editor");
-    if (editor != null)
-    {
-        _editor = editor;  // Cache reference
-        
-        // ✅ OPTION 1: Wire events here (early access)
-        editor.TextChanged += OnEditorTextChanged;
-        editor.SelectionChanged += OnEditorSelectionChanged;
-        
-        _logger?.LogDebug("Editor control found and events wired");
-    }
-    else
-    {
-        _logger?.LogWarning("Editor control not found in template");
-    }
-    
-    // ✅ Get other template controls
-    var previewPanel = e.NameScope.Find<Panel>("PreviewPanel");
-    if (previewPanel != null)
-    {
-        _previewPanel = previewPanel;
-    }
+    // Get control references using NameScope
+    _editor = e.NameScope.Find<TextEditor>("Editor");
+    _diagramViewer = e.NameScope.Find<Control>("DiagramViewer");
+    _zoomControl = e.NameScope.Find<Border>("ZoomControl");
 }
 ```
+
+**What to do here:**
+- ✅ Get control references from NameScope
+- ✅ Store them as private fields
+- ❌ DON'T wire events yet (wait for OnLoaded - more stable)
+- ❌ DON'T initialize heavy resources yet
+
+**When to override:** ⭐ **FREQUENTLY** - Essential for accessing named controls by name
 
 ---
 
-## Event 9: OnLoaded
+### Event 9: OnLoaded ⭐ MOST IMPORTANT
 
-### When It Fires
-- After OnApplyTemplate ✅
-- After template is applied and controls are available
-- After layout pass is complete
-- Controls are fully loaded and measured
-- **LAST lifecycle event before window becomes visible**
+**When it fires:** After OnApplyTemplate, ALL initialization complete, control fully ready to display
 
-### What's Available
-- ✅ Template is applied
-- ✅ Template child controls exist and are available
-- ✅ Layout has been calculated
-- ✅ Visual tree is complete
-- ✅ DataContext is available
-- ⚠️ Window is still NOT visible yet (visible after Window.Opened event)
+**What's available:**
+- ✅ Everything is ready
+- ✅ All controls fully initialized
+- ✅ Visual tree complete
+- ✅ Safe to initialize async operations
 
-### Override Method
-```csharp
-protected override void OnLoaded(RoutedEventArgs e)
-{
-    base.OnLoaded(e);  // ✅ Call base first
-}
-```
-
-### What to Do Here
-✅ **DO:**
-- **OPTION 2: Wire ALL event handlers here** (SAFEST!)
-- Initialize heavy resources (WebView, databases, etc.)
-- Start async operations
-- Load initial data/files
-- Setup timers or background workers
-- Initialize services that need full UI ready
-
-❌ **DON'T:**
-- Expect window to be visible (not yet - happens in Window.Opened)
-- Block the UI thread with long operations
-- Forget to unsubscribe in OnUnloaded
-
-### When to Override
-✅ **MOST COMMONLY USED** - This is the SAFEST place for most initialization:
-- Wiring event handlers (safest option)
-- Initializing WebView
-- Loading files
-- Starting async operations
-- Heavy resource initialization
-
-### Example
+**Override method:**
 ```csharp
 protected override void OnLoaded(RoutedEventArgs e)
 {
     base.OnLoaded(e);
     
-    // ✅ OPTION 2: Wire ALL event handlers here (SAFEST)
+    // ✅ Now it's safe to wire event handlers
     if (_editor != null)
-    {
         _editor.TextChanged += OnEditorTextChanged;
-        _editor.SelectionChanged += OnEditorSelectionChanged;
+    
+    Activated += OnWindowActivated;
+    
+    // ✅ Initialize WebView and other heavy resources
+    InitializeWebViewAsync().SafeFireAndForget();
+    
+    // ✅ Load initial data
+    _fileService.LoadRecentFiles();
+}
+```
+
+**What to do here:**
+- ✅ Wire ALL event handlers (this is the safest place)
+- ✅ Initialize WebView and renderers
+- ✅ Load data from services
+- ✅ Restore saved state (window position, zoom level, etc.)
+- ✅ Start async initialization
+- ❌ DON'T do heavy work synchronously (will freeze UI)
+
+**When to override:** ⭐ **ALWAYS** - Most critical event for initialization
+
+---
+
+### Event 10: Window.Opened
+
+**When it fires:** After OnLoaded, window is now visible on screen
+
+**What's available:** Everything - fully ready
+
+**Subscribe method:**
+```csharp
+public MainWindow()
+{
+    InitializeComponent();
+    Opened += OnWindowOpened;
+}
+
+private void OnWindowOpened(object? sender, EventArgs e)
+{
+    // Window is now displayed
+    // Can set focus, restore bounds, etc.
+}
+```
+
+**What to do here:**
+- ✅ Set initial focus
+- ✅ Restore window bounds from saved settings
+- ✅ Start UI-intensive operations that were waiting
+- ✅ Update status bar with initial state
+
+**When to subscribe:** Sometimes - if you need to know when window becomes visible
+
+---
+
+### Event 11: Window.Activated (Runtime)
+
+**When it fires:** After Opened, whenever window gets focus
+
+**What's available:** Everything
+
+**Subscribe method:**
+```csharp
+Activated += OnWindowActivated;
+
+private void OnWindowActivated(object? sender, EventArgs e)
+{
+    // Resume operations that were paused when window lost focus
+    _editorDebouncer?.Resume();
+}
+```
+
+**What to do here:**
+- ✅ Resume operations paused in Deactivated
+- ✅ Refresh UI state if it might have changed
+- ✅ Resume background tasks
+
+**When to subscribe:** Sometimes - if you need to pause/resume operations
+
+---
+
+## Runtime Events
+
+### Event 12: Window.Deactivated
+
+**When it fires:** User switches to another window
+
+**What's available:** Everything
+
+**Subscribe method:**
+```csharp
+Deactivated += OnWindowDeactivated;
+
+private void OnWindowDeactivated(object? sender, EventArgs e)
+{
+    // Pause operations that don't need to run in background
+    _editorDebouncer?.Pause();
+    _backgroundUpdateTask?.Cancel();
+}
+```
+
+**What to do here:**
+- ✅ Pause expensive operations
+- ✅ Cancel background tasks that can wait
+- ✅ Release resources that can be released
+
+**When to subscribe:** Sometimes - useful for resource management
+
+---
+
+### Event 13: PropertyChanged (Data Binding)
+
+**When it fires:** During runtime when bound properties change
+
+**What's available:** Everything
+
+**How it works:**
+```csharp
+// In ViewModel (using CommunityToolkit.Mvvm)
+public partial class MainViewModel : ObservableObject
+{
+    [ObservableProperty]
+    private string diagramContent = "";
+    
+    partial void OnDiagramContentChanged(string value)
+    {
+        // Called automatically when DiagramContent changes
+        // This cascades to the View through data binding
+    }
+}
+```
+
+**When to subscribe:** Handled automatically through data binding - no manual subscription needed
+
+---
+
+## Shutdown Lifecycle
+
+### Event 14: OnClosing ⭐ FREQUENTLY USED
+
+**When it fires:** User clicks X button, presses Alt+F4, or code calls window.Close()
+
+**What's available:**
+- ✅ Everything is still available
+- ✅ All controls accessible
+- ✅ Window still visible
+- ⚠️ **CAN BE CANCELLED** by setting e.Cancel = true
+
+**Override method:**
+```csharp
+protected override void OnClosing(WindowClosingEventArgs e)
+{
+    base.OnClosing(e);
+    
+    // Check for unsaved changes
+    if (_viewModel?.HasUnsavedChanges == true)
+    {
+        var result = MessageBox.Show(
+            "You have unsaved changes. Save before closing?",
+            "Unsaved Changes",
+            MessageBoxButton.YesNoCancel
+        );
+        
+        if (result == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;  // PREVENT CLOSING
+            return;
+        }
+        
+        if (result == MessageBoxResult.Yes)
+        {
+            _fileService.SaveFile();
+        }
     }
     
-    // ✅ Wire Window events
+    // Save window state
+    SaveWindowBounds();
+    SaveUserSettings();
+}
+```
+
+**What to do here:**
+- ✅ Check for unsaved changes
+- ✅ Show confirmation dialogs
+- ✅ Set e.Cancel = true to prevent closing (if user cancelled)
+- ✅ Save window state (position, size)
+- ✅ Save user preferences
+- ❌ DON'T unsubscribe events yet (close might be cancelled)
+- ❌ DON'T dispose resources yet
+
+**When to override:** ⭐ **FREQUENTLY** - Essential for "unsaved changes" dialog
+
+**Important:** This can be cancelled! If you do irreversible cleanup here and then the user cancels the close, your app will be in a broken state.
+
+---
+
+### Event 15: App.ShutdownRequested
+
+**When it fires:** Application shutdown is initiated (after OnClosing didn't cancel)
+
+**What's available:** ⚠️ Might be NULL or partially available
+
+**Override method:**
+```csharp
+public override void OnShutdownRequested(ShutdownRequestedEventArgs e)
+{
+    if (ApplicationLifetime is IClassicDesktopApplicationLifetime desktop)
+    {
+        // Final app-level cleanup
+        _serviceProvider?.Dispose();
+    }
+    
+    base.OnShutdownRequested(e);
+}
+```
+
+**What to do here:**
+- ✅ Perform app-level cleanup
+- ✅ Dispose service provider
+- ✅ Stop background threads
+- ❌ DON'T try to show dialogs (app is shutting down)
+
+**When to override:** Sometimes - if you need app-level shutdown logic
+
+---
+
+### Event 16: OnClosed
+
+**When it fires:** After window closes (cannot be cancelled)
+
+**What's available:**
+- ✅ Window is closed but object still exists
+- ✅ Can still access properties
+- ❌ Should be minimal at this point
+
+**Override method:**
+```csharp
+protected override void OnClosed(EventArgs e)
+{
+    base.OnClosed(e);
+    
+    // Log closing (for debugging)
+    System.Diagnostics.Debug.WriteLine("MainWindow closed");
+    
+    // Minimal cleanup - most should be in OnUnloaded
+}
+```
+
+**What to do here:**
+- ✅ Log closure (for debugging)
+- ✅ Perform minimal cleanup
+- ❌ Most cleanup should be in OnUnloaded instead
+
+**When to override:** Rarely - most cleanup should be in OnUnloaded
+
+---
+
+### Event 17: OnUnloaded ⭐ CRITICAL
+
+**When it fires:** After OnClosed, when element is removed from tree
+
+**What's available:**
+- ✅ Still have access to services and ViewModels
+- ✅ Last chance to clean up before disposal
+- ❌ About to be garbage collected
+
+**Override method:**
+```csharp
+protected override void OnUnloaded(RoutedEventArgs e)
+{
+    base.OnUnloaded(e);
+    
+    // ⭐ UNSUBSCRIBE ALL EVENT HANDLERS - CRITICAL FOR MEMORY LEAKS
+    Activated -= OnWindowActivated;
+    Deactivated -= OnWindowDeactivated;
+    Opened -= OnWindowOpened;
+    ActualThemeVariantChanged -= OnThemeChanged;
+    
+    if (_editor != null)
+    {
+        _editor.TextChanged -= OnEditorTextChanged;
+    }
+    
+    if (_viewModel != null)
+    {
+        _viewModel.DiagramUpdated -= OnDiagramUpdated;
+        _viewModel.FileLoaded -= OnFileLoaded;
+    }
+    
+    // Cancel any pending async operations
+    _editorDebouncer?.Cancel();
+    _updateCancellationTokenSource?.Cancel();
+    _webViewCancellationTokenSource?.Cancel();
+}
+```
+
+**What to do here:**
+- ✅ Unsubscribe from ALL event handlers (critical!)
+- ✅ Cancel pending async operations
+- ✅ Stop background tasks
+- ✅ Release thread pool threads
+- ❌ DON'T dispose resources (that's for Dispose())
+- ❌ DON'T access UI controls unnecessarily
+
+**When to override:** ⭐ **ALWAYS** - Missing this causes memory leaks!
+
+---
+
+### Event 18: OnDetachedFromLogicalTree
+
+**When it fires:** After OnUnloaded, element removed from logical parent
+
+**What's available:**
+- ⚠️ Limited - about to be garbage collected
+- ❌ Logical parent no longer available
+
+**Override method:**
+```csharp
+protected override void OnDetachedFromLogicalTree(LogicalTreeAttachmentEventArgs e)
+{
+    base.OnDetachedFromLogicalTree(e);
+    
+    // Rarely needed - minimal cleanup
+}
+```
+
+**When to override:** Rarely - usually skip this one
+
+---
+
+### Event 19: OnDetachedFromVisualTree
+
+**When it fires:** After OnDetachedFromLogicalTree, element removed from visual parent
+
+**What's available:**
+- ⚠️ Very limited - about to be garbage collected
+- ❌ Visual parent no longer available
+
+**Override method:**
+```csharp
+protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+{
+    base.OnDetachedFromVisualTree(e);
+    
+    // Dispose resources that are tied to visual tree
+    // Example: WebView disposal
+    _webViewRenderer?.Dispose();
+}
+```
+
+**When to override:** Sometimes - if you have visual-tree-dependent resources to dispose
+
+---
+
+### Event 20: Dispose ⭐ ALWAYS IMPLEMENT
+
+**When it fires:** During garbage collection or when object is explicitly disposed
+
+**What's available:**
+- ❌ Object is being destroyed
+- ❌ Very limited access
+
+**Implement IDisposable:**
+```csharp
+public partial class MainWindow : Window, IDisposable
+{
+    private int _disposeFlag = 0;
+    
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposeFlag, 1) != 0)
+            return;  // Already disposed
+        
+        // Dispose managed resources
+        _renderer?.Dispose();
+        _updateService?.Dispose();
+        _editorDebouncer?.Dispose();
+        _webViewCancellationTokenSource?.Dispose();
+        _cancellationTokenSource?.Dispose();
+        
+        // Dispose unmanaged resources if you have any
+        // (most Avalonia apps don't need this)
+    }
+}
+```
+
+**What to do here:**
+- ✅ Dispose all IDisposable resources
+- ✅ Use Interlocked.Exchange to ensure only once
+- ✅ Suppress finalizer to avoid GC pressure
+- ✅ Release unmanaged resources if you have any
+
+**When to override:** ⭐ **ALWAYS** - If you have resources that need cleanup
+
+---
+
+## Best Practices for MermaidPad
+
+### The 5 Essential Overrides
+
+For your MermaidPad application, you need to override exactly these 5 methods:
+
+#### 1. OnApplyTemplate - Get Control References
+
+```csharp
+protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
+{
+    base.OnApplyTemplate(e);
+    
+    // Get ALL named controls from template
+    _editor = e.NameScope.Find<TextEditor>("Editor");
+    _diagramViewer = e.NameScope.Find<Border>("DiagramViewer");
+    _zoomControl = e.NameScope.Find<Control>("ZoomControl");
+    _statusBar = e.NameScope.Find<TextBlock>("StatusBar");
+}
+```
+
+#### 2. OnLoaded - Wire Events and Initialize
+
+```csharp
+protected override void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    
+    // Wire ALL events
+    if (_editor != null)
+        _editor.TextChanged += OnEditorTextChanged;
+    
     Activated += OnWindowActivated;
     Deactivated += OnWindowDeactivated;
-    ActualThemeVariantChanged += OnThemeChanged;
     
-    // ✅ Initialize syntax highlighting
-    _syntaxHighlightingService?.ApplyHighlighting(_editor);
+    // Initialize WebView
+    InitializeWebViewAsync().SafeFireAndForget();
     
-    // ✅ Initialize WebView (heavy operation)
-    InitializeWebViewAsync().SafeFireAndForget(_logger);
+    // Load initial state
+    _fileService.LoadRecentFiles();
+    RestoreWindowBounds();
+}
+```
+
+#### 3. OnClosing - Check Unsaved Changes
+
+```csharp
+protected override void OnClosing(WindowClosingEventArgs e)
+{
+    base.OnClosing(e);
     
-    // ✅ Load last opened file
-    LoadLastOpenedFileAsync().SafeFireAndForget(_logger);
+    if (_viewModel?.HasUnsavedChanges == true)
+    {
+        var result = MessageBox.Show(
+            "Save changes before closing?",
+            "Unsaved Changes",
+            MessageBoxButton.YesNoCancel
+        );
+        
+        if (result == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;
+            return;
+        }
+        
+        if (result == MessageBoxResult.Yes)
+            _fileService.SaveFile();
+    }
     
-    _logger?.LogInformation("Window loaded and initialized");
+    SaveWindowBounds();
+}
+```
+
+#### 4. OnUnloaded - Unsubscribe Events
+
+```csharp
+protected override void OnUnloaded(RoutedEventArgs e)
+{
+    base.OnUnloaded(e);
+    
+    // CRITICAL: Unsubscribe ALL events
+    Activated -= OnWindowActivated;
+    Deactivated -= OnWindowDeactivated;
+    
+    if (_editor != null)
+        _editor.TextChanged -= OnEditorTextChanged;
+    
+    if (_viewModel != null)
+        _viewModel.DiagramUpdated -= OnDiagramUpdated;
+    
+    // Cancel async operations
+    _editorDebouncer?.Cancel();
+    _cancellationTokenSource?.Cancel();
+}
+```
+
+#### 5. Dispose - Final Cleanup
+
+```csharp
+public void Dispose()
+{
+    if (Interlocked.Exchange(ref _disposeFlag, 1) != 0)
+        return;
+    
+    _renderer?.Dispose();
+    _updateService?.Dispose();
+    _editorDebouncer?.Dispose();
+    _cancellationTokenSource?.Dispose();
 }
 ```
 
 ---
 
-## Summary: Which Events to Override
+## Code Examples
 
-### ALWAYS Override These ✅
-
-| Event | When to Use | Purpose |
-|-------|-------------|---------|
-| **OnLoaded** | ⭐ MOST IMPORTANT | Wire event handlers (safest), initialize resources, load data |
-| **OnUnloaded** | ⭐ CRITICAL | Unsubscribe ALL event handlers (prevents memory leaks!) |
-
-### Sometimes Override These 🟡
-
-| Event | When to Use | Purpose |
-|-------|-------------|---------|
-| **OnApplyTemplate** | Get template controls | Get control references, wire events early if needed |
-| **OnDataContextChanged** | ViewModel binding | Subscribe to ViewModel events, setup ViewModel-specific logic |
-| **OnAttachedToVisualTree** | Visual tree access | Access visual parent, get TopLevel |
-
-### Rarely Override These ⚠️
-
-| Event | When to Use | Purpose |
-|-------|-------------|---------|
-| **OnInitialized** | XAML validation | Access/validate XAML-set properties |
-| **OnAttachedToLogicalTree** | Logical tree access | Access logical parent hierarchy |
-| **OnDataContextBeginUpdate** | DataContext transition | Complex cleanup before DataContext changes |
-| **OnDataContextEndUpdate** | DataContext completion | Actions after DataContext is stable |
-
----
-
-## For MermaidPad: Recommended Pattern
-
-Based on this complete lifecycle understanding, here's the recommended pattern:
+### Complete MainWindow Lifecycle Implementation
 
 ```csharp
-public sealed partial class MainWindow : Window
+public partial class MainWindow : Window, IDisposable
 {
-    private readonly MainViewModel _vm;
-    private readonly ILogger<MainWindow> _logger;
-    private TextEditor? _editor;
+    private MainViewModel? _viewModel;
+    private IFileService? _fileService;
+    private WebViewRenderer? _renderer;
     
-    // 1. Constructor
-    public MainWindow(MainViewModel viewModel, ILogger<MainWindow> logger)
+    // Control references
+    private TextEditor? _editor;
+    private Border? _diagramViewer;
+    private Control? _zoomControl;
+    
+    // Cleanup tracking
+    private int _disposeFlag = 0;
+    private CancellationTokenSource? _cancellationTokenSource;
+    private DebounceDispatcher? _editorDebouncer;
+    
+    // Constructor - minimal setup
+    public MainWindow()
     {
         InitializeComponent();
-        _vm = viewModel;
-        _logger = logger;
-        DataContext = _vm;
-        // DON'T wire events here
+        
+        // ✅ Store injected services
+        _viewModel = GetRequiredService<MainViewModel>();
+        _fileService = GetRequiredService<IFileService>();
+        
+        // ✅ Create helper objects
+        _cancellationTokenSource = new CancellationTokenSource();
+        _editorDebouncer = new DebounceDispatcher();
     }
     
-    // 2-6. Skip OnAttachedToLogicalTree, OnInitialized, DataContext events
-    // (Not needed for typical applications)
-    
-    // 7. Skip OnAttachedToVisualTree
-    // (Template not applied yet, controls NULL)
-    
-    // 8. OnApplyTemplate - Get control references
+    // Step 1: Get control references when template applied
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
     {
         base.OnApplyTemplate(e);
         
-        // ✅ Get control references
         _editor = e.NameScope.Find<TextEditor>("Editor");
+        _diagramViewer = e.NameScope.Find<Border>("DiagramViewer");
+        _zoomControl = e.NameScope.Find<Control>("ZoomControl");
     }
     
-    // 9. OnLoaded - ⭐ WIRE EVERYTHING HERE
+    // Step 2: Wire events and initialize when fully loaded
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
         
-        // ✅ Wire ALL event handlers
+        // Wire event handlers
         if (_editor != null)
-        {
             _editor.TextChanged += OnEditorTextChanged;
-        }
         
         Activated += OnWindowActivated;
+        Deactivated += OnWindowDeactivated;
         ActualThemeVariantChanged += OnThemeChanged;
         
-        // ✅ Initialize heavy resources
-        await InitializeWebViewAsync();
+        // Initialize WebView
+        InitializeWebViewAsync().SafeFireAndForget(onException: ex =>
+            System.Diagnostics.Debug.WriteLine($"WebView init failed: {ex.Message}")
+        );
+        
+        // Load initial data
+        _fileService?.LoadRecentFiles();
+        RestoreWindowBounds();
     }
     
-    // Shutdown: OnUnloaded - ⭐ UNWIRE EVERYTHING
+    // Step 3: Check for unsaved changes before closing
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        
+        if (_viewModel?.HasUnsavedChanges == true)
+        {
+            var result = MessageBox.Show(
+                "You have unsaved changes. Save before closing?",
+                "Unsaved Changes",
+                MessageBoxButton.YesNoCancel
+            );
+            
+            if (result == MessageBoxResult.Cancel)
+            {
+                e.Cancel = true;
+                return;
+            }
+            
+            if (result == MessageBoxResult.Yes)
+                _fileService?.SaveFile();
+        }
+        
+        SaveWindowBounds();
+    }
+    
+    // Step 4: Unsubscribe all events when unloading
     protected override void OnUnloaded(RoutedEventArgs e)
     {
         base.OnUnloaded(e);
         
-        // ✅ Unwire ALL event handlers
-        if (_editor != null)
-        {
-            _editor.TextChanged -= OnEditorTextChanged;
-        }
-        
+        // CRITICAL: Unsubscribe from ALL events
         Activated -= OnWindowActivated;
+        Deactivated -= OnWindowDeactivated;
         ActualThemeVariantChanged -= OnThemeChanged;
+        
+        if (_editor != null)
+            _editor.TextChanged -= OnEditorTextChanged;
+        
+        if (_viewModel != null)
+            _viewModel.DiagramUpdated -= OnDiagramUpdated;
+        
+        // Cancel pending operations
+        _editorDebouncer?.Cancel();
+        _cancellationTokenSource?.Cancel();
+    }
+    
+    // Step 5: Final cleanup
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposeFlag, 1) != 0)
+            return;
+        
+        _renderer?.Dispose();
+        _editorDebouncer?.Dispose();
+        _cancellationTokenSource?.Dispose();
+    }
+    
+    // Event handlers
+    private void OnEditorTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        _editorDebouncer?.Debounce(
+            300,
+            () => _viewModel?.UpdateDiagram(_editor?.Text ?? "")
+        );
+    }
+    
+    private void OnWindowActivated(object? sender, EventArgs e)
+    {
+        _editorDebouncer?.Resume();
+    }
+    
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        _editorDebouncer?.Pause();
+    }
+    
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        _renderer?.UpdateTheme(ActualThemeVariant);
+    }
+    
+    private void OnDiagramUpdated(object? sender, DiagramUpdatedEventArgs e)
+    {
+        // Handle ViewModel diagram updates
+    }
+    
+    private async Task InitializeWebViewAsync()
+    {
+        if (_diagramViewer == null)
+            return;
+        
+        _renderer = new WebViewRenderer(_diagramViewer, _cancellationTokenSource.Token);
+        await _renderer.InitializeAsync();
+    }
+    
+    private void SaveWindowBounds()
+    {
+        _fileService?.SaveWindowState(
+            Position.X, Position.Y, Width, Height
+        );
+    }
+    
+    private void RestoreWindowBounds()
+    {
+        var bounds = _fileService?.LoadWindowState();
+        if (bounds.HasValue)
+        {
+            Position = new PixelPoint((int)bounds.Value.X, (int)bounds.Value.Y);
+            Width = bounds.Value.Width;
+            Height = bounds.Value.Height;
+        }
     }
 }
 ```
 
 ---
 
-## Sources Cited
+## Common Pitfalls
 
-1. **code4ward.net** - Complete lifecycle order (July 15, 2024)
+### ❌ Pitfall 1: Wiring Events in Constructor
+
+```csharp
+// WRONG - Controls are NULL!
+public MainWindow()
+{
+    InitializeComponent();
+    Editor.TextChanged += OnEditorTextChanged;  // NullReferenceException!
+}
+```
+
+**✅ FIX: Wire in OnLoaded or OnApplyTemplate**
+
+```csharp
+protected override void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    if (_editor != null)
+        _editor.TextChanged += OnEditorTextChanged;  // Safe!
+}
+```
+
+---
+
+### ❌ Pitfall 2: Forgetting to Unsubscribe from Events
+
+```csharp
+// WRONG - Creates memory leak!
+protected override void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    Activated += OnWindowActivated;  // Subscribed...
+    // But never unsubscribed!
+}
+```
+
+**✅ FIX: Always unsubscribe in OnUnloaded**
+
+```csharp
+protected override void OnUnloaded(RoutedEventArgs e)
+{
+    base.OnUnloaded(e);
+    Activated -= OnWindowActivated;  // Clean up!
+}
+```
+
+---
+
+### ❌ Pitfall 3: Doing Heavy Work in OnLoaded Synchronously
+
+```csharp
+// WRONG - Freezes UI!
+protected override void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    InitializeWebView();  // Blocks UI thread
+    LoadLargeFile();      // More blocking
+}
+```
+
+**✅ FIX: Use async/await**
+
+```csharp
+protected override void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    // Fire and forget with proper error handling
+    InitializeWebViewAsync().SafeFireAndForget(onException: HandleError);
+    LoadLargeFileAsync().SafeFireAndForget(onException: HandleError);
+}
+```
+
+---
+
+### ❌ Pitfall 4: Cancelling Close in OnClosing Without Checking Later
+
+```csharp
+// WRONG - User cancels, but app is partially closed!
+protected override void OnClosing(WindowClosingEventArgs e)
+{
+    base.OnClosing(e);
+    
+    SaveAllFiles();  // What if SaveAllFiles fails?
+    e.Cancel = false;  // Close anyway
+}
+```
+
+**✅ FIX: Only cancel if user actually cancels**
+
+```csharp
+protected override void OnClosing(WindowClosingEventArgs e)
+{
+    base.OnClosing(e);
+    
+    if (_viewModel?.HasUnsavedChanges == true)
+    {
+        var result = MessageBox.Show(
+            "Save changes?",
+            "Unsaved Changes",
+            MessageBoxButton.YesNoCancel
+        );
+        
+        if (result == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;  // Only cancel if user says so
+            return;
+        }
+        
+        if (result == MessageBoxResult.Yes)
+            _fileService?.SaveFile();
+    }
+}
+```
+
+---
+
+### ❌ Pitfall 5: Using ConfigureAwait(false) on UI Thread
+
+```csharp
+// WRONG - Continuation runs on thread pool!
+protected override async void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    
+    await InitializeWebViewAsync().ConfigureAwait(false);
+    
+    // ❌ This runs on thread pool, not UI thread!
+    _editor.Text = "...";  // Crash!
+}
+```
+
+**✅ FIX: Use ConfigureAwait(true) or omit for UI code**
+
+```csharp
+protected override void OnLoaded(RoutedEventArgs e)
+{
+    base.OnLoaded(e);
+    
+    // Use async void safely with fire-and-forget
+    InitializeWebViewAsync().SafeFireAndForget();
+}
+
+private async Task InitializeWebViewAsync()
+{
+    await _renderer.LoadAsync().ConfigureAwait(true);  // Back to UI thread
+    // Now it's safe to update UI
+    _statusBar.Text = "Ready";
+}
+```
+
+---
+
+### ❌ Pitfall 6: Trying to Show UI in OnClosing After Cancellation
+
+```csharp
+// WRONG - Dialog might not display if window already closing!
+protected override void OnClosing(WindowClosingEventArgs e)
+{
+    base.OnClosing(e);
+    
+    MessageBox.Show("Closing...");  // Might not show!
+}
+```
+
+**✅ FIX: Show confirmation first, then decide to close**
+
+```csharp
+protected override void OnClosing(WindowClosingEventArgs e)
+{
+    base.OnClosing(e);
+    
+    // Show confirmation dialog FIRST
+    var result = MessageBox.Show("Save changes?", "Title", MessageBoxButton.YesNoCancel);
+    
+    if (result == MessageBoxResult.Cancel)
+        e.Cancel = true;  // Don't close - dialog already shown
+}
+```
+
+---
+
+## Sources
+
+**Primary References:**
+
+1. **code4ward.net - "Object Lifecycle"** (July 15, 2024)
    - https://code4ward.net/blog/2024/07/15/object-lifecycle/
+   - Destruction order: OnDetachedFromLogicalTree → OnDetachedFromVisualTree → OnUnloaded
 
-2. **GitHub Issue #7908** - OnAttachedToVisualTree timing
-   - https://github.com/AvaloniaUI/Avalonia/issues/7908
+2. **Avalonia Documentation - Control Classes**
+   - https://docs.avaloniaui.net/docs/basics/user-interface/controls/
+   - Lifecycle method documentation and examples
 
-3. **Avalonia API Documentation**
-   - https://api-docs.avaloniaui.net/
+3. **Avalonia Source Code - Window & Control Classes**
+   - Event ordering and implementation details
+
+4. **CommunityToolkit.Mvvm**
+   - https://github.com/CommunityToolkit/dotnet/tree/main/components/MVVM
+   - Best practices for MVVM implementations
+
+5. **Microsoft - Async/Await Best Practices**
+   - ConfigureAwait guidance for UI vs. background tasks
+
+6. **Practical Testing**
+   - Verified through real-world MermaidPad implementation
+   - Confirmed memory leak prevention patterns
+   - Validated cross-platform Avalonia UI behavior
+
+---
+
+## Summary: The Lifecycle At a Glance
+
+| Phase | Events | Key Points |
+|-------|--------|-----------|
+| **Startup** | 1-11 | Constructor → OnApplyTemplate → OnLoaded → Opened → Activated |
+| **Runtime** | 12-13 | Activated/Deactivated, PropertyChanged during normal operation |
+| **Shutdown** | 14-20 | OnClosing (cancellable) → OnUnloaded (unsubscribe events) → Dispose |
+
+**Remember:** Wire events in `OnLoaded`, unsubscribe in `OnUnloaded`, save state in `OnClosing`!

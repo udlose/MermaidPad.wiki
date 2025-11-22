@@ -9,7 +9,7 @@
 8. `OnApplyTemplate`
 9. `OnLoaded`
 
-## Lifecycle Diagram
+## Lifecycle Diagram (part 1)
 ```mermaid
 flowchart TD
     Start([Application Start]) --> Main["Program.Main<br/>━━━━━━━━━━━━━━<br/>✅ Platform compatibility<br/>checks<br/>✅ Early logging setup<br/>⚠️ NO Avalonia API calls yet<br/>⚠️ NO UI initialization"]
